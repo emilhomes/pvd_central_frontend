@@ -99,41 +99,60 @@ class _ClientesFiadosScreenState extends State<ClientesFiadosScreen> {
 
           if (_erro.isNotEmpty) {
             return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.cloud_off, size: 64, color: AppColors.error),
-                  const SizedBox(height: 16),
-                  Text(_erro, textAlign: TextAlign.center, style: AppTextStyles.titleLg(color: AppColors.error)),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () {
-                      setState(() {
-                        _isLoading = true;
-                        _erro = '';
-                      });
-                      _carregarClientesDoBackend();
-                    },
-                    child: const Text('Tentar Novamente'),
-                  )
-                ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.cloud_off, size: 64, color: AppColors.error),
+                    const SizedBox(height: 16),
+                    Text(
+                        _erro,
+                        textAlign: TextAlign.center,
+                        style: AppTextStyles.titleLg(color: AppColors.error)
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () {
+                        setState(() {
+                          _isLoading = true;
+                          _erro = '';
+                        });
+                        _carregarClientesDoBackend();
+                      },
+                      child: const Text('Tentar Novamente'),
+                    )
+                  ],
+                ),
               ),
             );
           }
 
           if (_clientes.isEmpty) {
             return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('Nenhum cliente encontrado na base de dados.'),
-                  const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: () => _carregarClientesDoBackend(),
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Atualizar'),
-                  )
-                ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text(
+                      'Nenhum cliente encontrado na base de dados.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: () => _abrirFormularioCadastroCliente(context, _carregarClientesDoBackend),
+                      icon: const Icon(Icons.person_add),
+                      label: const Text('Cadastrar Cliente'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () => _carregarClientesDoBackend(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Atualizar'),
+                    )
+                  ],
+                ),
               ),
             );
           }
@@ -182,6 +201,96 @@ class _ClientesFiadosScreenState extends State<ClientesFiadosScreen> {
   }
 }
 
+// Função solta (fora de qualquer classe) para abrir o formulário de
+// cadastro de cliente. Fica aqui — em vez de presa dentro de _ClienteList
+// — porque tanto a tela de "lista vazia" quanto o cabeçalho da lista
+// normal precisam conseguir chamá-la.
+void _abrirFormularioCadastroCliente(BuildContext context, VoidCallback onRefresh) {
+  final nomeController = TextEditingController();
+  final telefoneController = TextEditingController();
+  final limiteController = TextEditingController();
+  final formKey = GlobalKey<FormState>();
+  bool isSaving = false;
+
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setStateDialog) {
+        return AlertDialog(
+          title: const Text('Cadastrar Novo Cliente'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: nomeController,
+                  decoration: const InputDecoration(labelText: 'Nome do Cliente', prefixIcon: Icon(Icons.person)),
+                  validator: (value) => value == null || value.isEmpty ? 'Campo obrigatório' : null,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: telefoneController,
+                  decoration: const InputDecoration(labelText: 'Telefone (Opcional)', prefixIcon: Icon(Icons.phone)),
+                  keyboardType: TextInputType.phone,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: limiteController,
+                  decoration: const InputDecoration(labelText: 'Limite de Crédito (R\$)', prefixIcon: Icon(Icons.monetization_on)),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) return 'Informe um limite';
+                    if (double.tryParse(value.replaceAll(',', '.')) == null) return 'Valor inválido';
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton.icon(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                if (formKey.currentState!.validate()) {
+                  setStateDialog(() => isSaving = true);
+                  try {
+                    final novoCliente = Cliente(
+                      nome: nomeController.text,
+                      telefone: telefoneController.text,
+                      limiteCredito: double.parse(limiteController.text.replaceAll(',', '.')),
+                    );
+                    final service = ClienteService();
+                    await service.cadastrarCliente(novoCliente);
+
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                      onRefresh();
+                    }
+                  } catch (e) {
+                    setStateDialog(() => isSaving = false);
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro ao salvar: $e'), backgroundColor: Colors.red));
+                  }
+                }
+              },
+              icon: isSaving
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.save),
+              label: Text(isSaving ? 'Salvando...' : 'Salvar'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
 class _ClienteList extends StatelessWidget {
   final List<Cliente> clientes;
   final int selectedIndex;
@@ -194,92 +303,6 @@ class _ClienteList extends StatelessWidget {
     required this.onSelect,
     required this.onRefresh,
   });
-
-  void _abrirFormularioCadastro(BuildContext context) {
-    final nomeController = TextEditingController();
-    final telefoneController = TextEditingController();
-    final limiteController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    bool isSaving = false;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setStateDialog) {
-          return AlertDialog(
-            title: const Text('Cadastrar Novo Cliente'),
-            content: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nomeController,
-                    decoration: const InputDecoration(labelText: 'Nome do Cliente', prefixIcon: Icon(Icons.person)),
-                    validator: (value) => value == null || value.isEmpty ? 'Campo obrigatório' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: telefoneController,
-                    decoration: const InputDecoration(labelText: 'Telefone (Opcional)', prefixIcon: Icon(Icons.phone)),
-                    keyboardType: TextInputType.phone,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: limiteController,
-                    decoration: const InputDecoration(labelText: 'Limite de Crédito (R\$)', prefixIcon: Icon(Icons.monetization_on)),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) return 'Informe um limite';
-                      if (double.tryParse(value.replaceAll(',', '.')) == null) return 'Valor inválido';
-                      return null;
-                    },
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: isSaving ? null : () => Navigator.pop(context),
-                child: const Text('Cancelar'),
-              ),
-              ElevatedButton.icon(
-                onPressed: isSaving
-                    ? null
-                    : () async {
-                  if (formKey.currentState!.validate()) {
-                    setStateDialog(() => isSaving = true);
-                    try {
-                      final novoCliente = Cliente(
-                        nome: nomeController.text,
-                        telefone: telefoneController.text,
-                        limiteCredito: double.parse(limiteController.text.replaceAll(',', '.')),
-                      );
-                      final service = ClienteService();
-                      await service.cadastrarCliente(novoCliente);
-
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        onRefresh();
-                      }
-                    } catch (e) {
-                      setStateDialog(() => isSaving = false);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro ao salvar: $e'), backgroundColor: Colors.red));
-                    }
-                  }
-                },
-                icon: isSaving
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.save),
-                label: Text(isSaving ? 'Salvando...' : 'Salvar'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +322,7 @@ class _ClienteList extends StatelessWidget {
                     Expanded(child: Text('Clientes', style: AppTextStyles.titleLg())),
                     IconButton.filled(
                       icon: const Icon(Icons.person_add),
-                      onPressed: () => _abrirFormularioCadastro(context),
+                      onPressed: () => _abrirFormularioCadastroCliente(context, onRefresh),
                       style: IconButton.styleFrom(
                         backgroundColor: AppColors.secondaryContainer,
                         foregroundColor: AppColors.onSecondaryContainer,

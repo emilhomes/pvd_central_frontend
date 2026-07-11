@@ -4,7 +4,7 @@ import '../models/produto.dart';
 import 'sessao_atual.dart';
 
 class ProdutoService {
-  static const String baseUrl = 'https://pdv-central-bebidas-api.onrender.com';
+  static const String baseUrl = 'https://pdv-central-bebidas-api.onrender.com/produto';
 
   Future<List<Produto>> getProdutos() async {
     final response = await http.get(Uri.parse(baseUrl), headers: SessaoAtual.headers());

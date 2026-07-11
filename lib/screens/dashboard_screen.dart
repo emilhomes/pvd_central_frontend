@@ -6,6 +6,8 @@ import '../widgets/responsive_scaffold.dart';
 import '../widgets/logout_helper.dart';
 import '../widgets/estoque_critico_banner.dart';
 import '../services/sessao_atual.dart';
+import '../services/caixa_service.dart';
+import '../models/caixa.dart';
 import 'operadores_screen.dart';
 
 /// Tela inicial do PDV — visão geral do dia (status do caixa, atalhos
@@ -65,11 +67,202 @@ class DashboardScreen extends StatelessWidget {
   }
 }
 
-class _CashStatusCard extends StatelessWidget {
+/// Card de status do caixa — conectado de verdade ao backend agora.
+/// Mostra "Caixa Fechado" + botão "Abrir Caixa" (pedindo o valor inicial
+/// / fundo de troco) ou "Caixa Aberto" + botão "Fechar Caixa" (pedindo o
+/// valor contado no fechamento), dependendo do que o backend responder.
+class _CashStatusCard extends StatefulWidget {
   const _CashStatusCard();
 
   @override
+  State<_CashStatusCard> createState() => _CashStatusCardState();
+}
+
+class _CashStatusCardState extends State<_CashStatusCard> {
+  final _service = CaixaService();
+  Caixa? _caixaAtual;
+  bool _carregando = true;
+  String? _erro;
+
+  @override
+  void initState() {
+    super.initState();
+    _carregarStatus();
+  }
+
+  Future<void> _carregarStatus() async {
+    setState(() {
+      _carregando = true;
+      _erro = null;
+    });
+    try {
+      final caixa = await _service.getCaixaAberto();
+      setState(() {
+        _caixaAtual = caixa;
+        _carregando = false;
+      });
+    } catch (e) {
+      setState(() {
+        _erro = 'Não foi possível consultar o status do caixa.';
+        _carregando = false;
+      });
+    }
+  }
+
+  void _abrirDialogoAbrirCaixa() {
+    final valorController = TextEditingController(text: '0,00');
+    final formKey = GlobalKey<FormState>();
+    bool salvando = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setStateDialog) {
+          return AlertDialog(
+            title: const Text('Abrir Caixa'),
+            content: Form(
+              key: formKey,
+              child: TextFormField(
+                controller: valorController,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Valor Inicial (fundo de troco)',
+                  prefixText: 'R\$  ',
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Informe o valor';
+                  final val = double.tryParse(v.trim().replaceAll(',', '.'));
+                  if (val == null || val < 0) return 'Valor inválido';
+                  return null;
+                },
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: salvando ? null : () => Navigator.pop(context),
+                child: const Text('Cancelar'),
+              ),
+              ElevatedButton.icon(
+                onPressed: salvando
+                    ? null
+                    : () async {
+                  if (!formKey.currentState!.validate()) return;
+                  setStateDialog(() => salvando = true);
+                  try {
+                    final valor = double.parse(valorController.text.trim().replaceAll(',', '.'));
+                    await _service.abrirCaixa(valor);
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                      _carregarStatus();
+                    }
+                  } catch (e) {
+                    setStateDialog(() => salvando = false);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Erro ao abrir caixa: $e'), backgroundColor: AppColors.error),
+                      );
+                    }
+                  }
+                },
+                icon: salvando
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.check),
+                label: Text(salvando ? 'Abrindo...' : 'Abrir Caixa'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _abrirDialogoFecharCaixa() {
+    final valorController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool salvando = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setStateDialog) {
+          return AlertDialog(
+            title: const Text('Fechar Caixa'),
+            content: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_caixaAtual != null)
+                    Text(
+                      'Valor de abertura: R\$ ${_caixaAtual!.saldoInicial.toStringAsFixed(2).replaceAll('.', ',')}',
+                      style: AppTextStyles.bodyMd(color: AppColors.onSurfaceVariant),
+                    ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextFormField(
+                    controller: valorController,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Valor Final Contado',
+                      prefixText: 'R\$  ',
+                    ),
+                    validator: (v) {
+                      if (v == null || v.trim().isEmpty) return 'Informe o valor';
+                      final val = double.tryParse(v.trim().replaceAll(',', '.'));
+                      if (val == null || val < 0) return 'Valor inválido';
+                      return null;
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: salvando ? null : () => Navigator.pop(context),
+                child: const Text('Cancelar'),
+              ),
+              ElevatedButton.icon(
+                onPressed: salvando
+                    ? null
+                    : () async {
+                  if (!formKey.currentState!.validate()) return;
+                  setStateDialog(() => salvando = true);
+                  try {
+                    final valor = double.parse(valorController.text.trim().replaceAll(',', '.'));
+                    await _service.fecharCaixa(valor);
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                      _carregarStatus();
+                    }
+                  } catch (e) {
+                    setStateDialog(() => salvando = false);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Erro ao fechar caixa: $e'), backgroundColor: AppColors.error),
+                      );
+                    }
+                  }
+                },
+                icon: salvando
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.check),
+                label: Text(salvando ? 'Fechando...' : 'Fechar Caixa'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final aberto = _caixaAtual?.estaAberto ?? false;
+
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
@@ -85,11 +278,19 @@ class _CashStatusCard extends StatelessWidget {
           Container(
             width: 48,
             height: 48,
-            decoration: const BoxDecoration(
-              color: Color(0xFFDCFCE7),
+            decoration: BoxDecoration(
+              color: aberto ? const Color(0xFFDCFCE7) : AppColors.errorContainer,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.check_circle, color: Color(0xFF15803D)),
+            child: _carregando
+                ? const Padding(
+              padding: EdgeInsets.all(14),
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+                : Icon(
+              aberto ? Icons.check_circle : Icons.lock_clock,
+              color: aberto ? const Color(0xFF15803D) : AppColors.error,
+            ),
           ),
           const SizedBox(width: AppSpacing.md),
           Expanded(
@@ -100,14 +301,27 @@ class _CashStatusCard extends StatelessWidget {
                   'STATUS ATUAL',
                   style: AppTextStyles.labelMd(color: AppColors.onSurfaceVariant),
                 ),
-                Text('Caixa Aberto', style: AppTextStyles.titleLg()),
+                Text(
+                  _carregando
+                      ? 'Verificando...'
+                      : (_erro ?? (aberto ? 'Caixa Aberto' : 'Caixa Fechado')),
+                  style: AppTextStyles.titleLg(),
+                ),
               ],
             ),
           ),
-          OutlinedButton(
-            onPressed: () {},
-            child: const Text('Fechar Caixa'),
-          ),
+          if (!_carregando)
+            _erro != null
+                ? TextButton(onPressed: _carregarStatus, child: const Text('Tentar Novamente'))
+                : (aberto
+                ? OutlinedButton(
+              onPressed: _abrirDialogoFecharCaixa,
+              child: const Text('Fechar Caixa'),
+            )
+                : ElevatedButton(
+              onPressed: _abrirDialogoAbrirCaixa,
+              child: const Text('Abrir Caixa'),
+            )),
         ],
       ),
     );
@@ -181,7 +395,7 @@ class _WelcomeBentoSection extends StatelessWidget {
               minHeight: 8,
               backgroundColor: Colors.white.withOpacity(0.3),
               valueColor:
-                  AlwaysStoppedAnimation(AppColors.onSecondaryContainer),
+              AlwaysStoppedAnimation(AppColors.onSecondaryContainer),
             ),
           ),
           const Spacer(),
